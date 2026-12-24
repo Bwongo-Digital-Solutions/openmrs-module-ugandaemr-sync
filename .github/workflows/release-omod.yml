@@ -1,55 +1,62 @@
-name: Build and Publish UgandaEMR Sync to JFrog
+name: Publish UgandaEMR Sync Maven artifacts to JFrog
 
 on:
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       version:
         description: "Release version to publish (for example 3.0.7)"
         required: true
+        default: "3.0.7"
         type: string
       source_ref:
-        description: "Git ref containing the JFrog publishing configuration"
+        description: "Git ref containing the publishing configuration"
         required: true
         default: "prod"
         type: string
+      repository_key:
+        description: "JFrog LOCAL Maven repository key (must accept deployments)"
+        required: true
+        type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: ugandaemrsync-jfrog-${{ github.event.release.tag_name || inputs.version }}
+  group: ugandaemrsync-jfrog-${{ inputs.version }}
   cancel-in-progress: false
 
 jobs:
   publish:
-    name: Build and deploy Maven artifacts
+    name: Build, deploy and verify Maven artifacts
     runs-on: ubuntu-latest
     steps:
-      - name: Determine source ref and release version
-        id: release
+      - name: Validate release inputs and credentials
         shell: bash
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          SOURCE_REF: ${{ inputs.source_ref }}
+          REPOSITORY_KEY: ${{ inputs.repository_key }}
+          MAVEN_USERNAME: ${{ secrets.BINTRAY_USERNAME }}
+          MAVEN_PASSWORD: ${{ secrets.BINTRAY_PASSWORD }}
         run: |
           set -euo pipefail
-          if [[ "${{ github.event_name }}" == "release" ]]; then
-            REF="${{ github.event.release.tag_name }}"
-            VERSION="${REF#v}"
-          else
-            REF="${{ inputs.source_ref }}"
-            VERSION="${{ inputs.version }}"
-          fi
-          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
-            echo "Invalid release version: $VERSION" >&2
+          if [[ ! "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid release version: $RELEASE_VERSION" >&2
             exit 1
           fi
-          echo "ref=$REF" >> "$GITHUB_OUTPUT"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if [[ ! "$REPOSITORY_KEY" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "Invalid JFrog repository key: $REPOSITORY_KEY" >&2
+            exit 1
+          fi
+          if [[ -z "$SOURCE_REF" || -z "$MAVEN_USERNAME" || -z "$MAVEN_PASSWORD" ]]; then
+            echo "Source ref or JFrog credentials are missing." >&2
+            exit 1
+          fi
 
       - name: Check out publishing source
         uses: actions/checkout@v4
         with:
-          ref: ${{ steps.release.outputs.ref }}
+          ref: ${{ inputs.source_ref }}
           fetch-depth: 0
 
       - name: Set up Java 21 and JFrog Maven credentials
@@ -58,45 +65,56 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-          server-id: tendomart-central-cache
+          server-id: tendomart-jfrog-release
           server-username: MAVEN_USERNAME
           server-password: MAVEN_PASSWORD
 
       - name: Set Maven project version
-        run: >
-          mvn -B
-          org.codehaus.mojo:versions-maven-plugin:2.18.0:set
-          -DnewVersion=${{ steps.release.outputs.version }}
-          -DprocessAllModules=true
-          -DgenerateBackupPoms=false
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          mvn -B org.codehaus.mojo:versions-maven-plugin:2.18.0:set \
+            -DnewVersion="$RELEASE_VERSION" \
+            -DprocessAllModules=true \
+            -DgenerateBackupPoms=false
 
       - name: Build and test
         run: mvn -B -U clean verify
 
-      - name: Deploy parent POM, API and OMOD Maven artifacts to JFrog
-        run: mvn -B -U deploy -DskipTests
-        env:
-          MAVEN_USERNAME: ${{ secrets.BINTRAY_USERNAME }}
-          MAVEN_PASSWORD: ${{ secrets.BINTRAY_PASSWORD }}
-
-      - name: Stage OMOD release asset
-        id: omod
+      - name: Confirm OMOD was generated and attached
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p release-assets
           mapfile -t files < <(find omod/target -maxdepth 1 -type f -name '*.omod' -print)
           if [ "${#files[@]}" -ne 1 ]; then
-            echo "Expected exactly one OMOD in omod/target; found ${#files[@]}" >&2
+            echo "Expected exactly one generated OMOD; found ${#files[@]}" >&2
             exit 1
           fi
-          output="release-assets/ugandaemrsync-${{ steps.release.outputs.version }}.omod"
-          cp "${files[0]}" "$output"
-          echo "file=$output" >> "$GITHUB_OUTPUT"
+          ls -lh "${files[0]}"
 
-      - name: Upload OMOD to GitHub Release when triggered by a release
-        if: github.event_name == 'release'
-        uses: softprops/action-gh-release@v2
-        with:
-          files: ${{ steps.omod.outputs.file }}
-          fail_on_unmatched_files: true
+      - name: Deploy parent POM, API JAR, OMOD JAR and OMOD artifact to JFrog
+        shell: bash
+        env:
+          MAVEN_USERNAME: ${{ secrets.BINTRAY_USERNAME }}
+          MAVEN_PASSWORD: ${{ secrets.BINTRAY_PASSWORD }}
+          REPOSITORY_KEY: ${{ inputs.repository_key }}
+        run: |
+          set -euo pipefail
+          mvn -B -U deploy -DskipTests -Djfrog.repository.key="$REPOSITORY_KEY"
+
+      - name: Verify the deployed OMOD artifact in JFrog
+        shell: bash
+        env:
+          MAVEN_USERNAME: ${{ secrets.BINTRAY_USERNAME }}
+          MAVEN_PASSWORD: ${{ secrets.BINTRAY_PASSWORD }}
+          REPOSITORY_KEY: ${{ inputs.repository_key }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          artifact_url="https://openmrs.jfrog.io/artifactory/$REPOSITORY_KEY/io/github/tendomart/ugandaemrsync-omod/$RELEASE_VERSION/ugandaemrsync-omod-$RELEASE_VERSION.omod"
+          echo "Checking deployed artifact: $artifact_url"
+          curl --fail --silent --show-error --location --head \
+            --user "$MAVEN_USERNAME:$MAVEN_PASSWORD" "$artifact_url"
+          echo "JFrog OMOD publication verified."
