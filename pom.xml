@@ -337,9 +337,9 @@
 
     <distributionManagement>
         <repository>
-            <id>tendomart-central-cache</id>
-            <name>TendoMart JFrog Central Cache</name>
-            <url>https://openmrs.jfrog.io/artifactory/central-cache/</url>
+            <id>tendomart-jfrog-release</id>
+            <name>TendoMart JFrog Maven Release Repository</name>
+            <url>https://openmrs.jfrog.io/artifactory/${jfrog.repository.key}/</url>
         </repository>
         <snapshotRepository>
             <id>openmrs-repo-snapshots</id>
