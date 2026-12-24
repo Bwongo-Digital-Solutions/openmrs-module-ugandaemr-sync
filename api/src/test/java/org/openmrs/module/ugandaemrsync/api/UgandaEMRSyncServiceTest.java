@@ -54,6 +54,16 @@ public class UgandaEMRSyncServiceTest extends BaseModuleContextSensitiveTest {
     public void initialize() throws Exception {
         executeDataSet(UGANDAEMRSYNC_GLOBALPROPERTY_DATASET_XML);
         executeDataSet(UGANDAEMRSYNC_STANDARDTESTDATA);
+
+        // OpenMRS 2.9 no longer ships the legacy RadiologyOrder class.
+        // The core test dataset still contains this retired order type, and
+        // OrderValidator loads every order type while saving test orders.
+        // Map the unused retired type to the core TestOrder class for tests.
+        Context.getAdministrationService().executeSQL(
+                "UPDATE order_type SET java_class_name = 'org.openmrs.TestOrder' " +
+                        "WHERE uuid = '00e17510-aa09-11e3-a5e2-0800200c9a66'",
+                false
+        );
     }
 
     @Before
