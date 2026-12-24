@@ -58,19 +58,11 @@ public class UgandaEMRSyncServiceTest extends BaseModuleContextSensitiveTest {
         // OpenMRS 2.9 no longer ships the legacy RadiologyOrder class.
         // The core test dataset still contains this retired order type, and
         // OrderValidator loads every order type while saving test orders.
-        // Map the unused retired type to the core TestOrder class for tests.
+        // The fixture's order is a base Order, so map the unused retired type
+        // to Order (not TestOrder) to preserve the entity/type class match.
         Context.getAdministrationService().executeSQL(
-                "UPDATE order_type SET java_class_name = 'org.openmrs.TestOrder' " +
+                "UPDATE order_type SET java_class_name = 'org.openmrs.Order' " +
                         "WHERE uuid = '00e17510-aa09-11e3-a5e2-0800200c9a66'",
-                false
-        );
-
-        // The viral-load fixture references retired order type #3 (Radiology).
-        // The order itself is a test/lab order, so use the active Lab Test type
-        // (org.openmrs.TestOrder) to keep the order type and entity class aligned.
-        Context.getAdministrationService().executeSQL(
-                "UPDATE orders SET order_type_id = 7 " +
-                        "WHERE uuid = 'b3230032-00c4-11ef-bce1-4725e612a60b'",
                 false
         );
     }
