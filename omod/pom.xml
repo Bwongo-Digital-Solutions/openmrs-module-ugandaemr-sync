@@ -1,7 +1,7 @@
 <project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/maven-v4_0_0.xsd">
     <modelVersion>4.0.0</modelVersion>
     <parent>
-        <groupId>org.openmrs.module</groupId>
+        <groupId>io.github.tendomart</groupId>
         <artifactId>ugandaemrsync</artifactId>
         <version>3.0.6-SNAPSHOT</version>
     </parent>
@@ -17,7 +17,7 @@
             <artifactId>javax.servlet-api</artifactId>
         </dependency>
         <dependency>
-            <groupId>org.openmrs.module</groupId>
+            <groupId>io.github.tendomart</groupId>
             <artifactId>ugandaemrsync-api</artifactId>
             <version>${project.parent.version}</version>
         </dependency>
