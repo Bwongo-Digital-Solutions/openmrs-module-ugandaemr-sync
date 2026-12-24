@@ -1,47 +1,68 @@
-name: Build and Publish UgandaEMR Sync OMOD
+name: Build and Publish UgandaEMR Sync to JFrog
 
 on:
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version to publish (for example 3.0.7)"
+        required: true
+        type: string
+      source_ref:
+        description: "Git ref containing the JFrog publishing configuration"
+        required: true
+        default: "prod"
+        type: string
 
 permissions:
   contents: write
 
 concurrency:
-  group: omod-release-${{ github.event.release.tag_name }}
+  group: ugandaemrsync-jfrog-${{ github.event.release.tag_name || inputs.version }}
   cancel-in-progress: false
 
 jobs:
-  build-and-publish:
-    name: Build and publish OMOD
+  publish:
+    name: Build and deploy Maven artifacts
     runs-on: ubuntu-latest
-
     steps:
-      - name: Check out release tag
+      - name: Determine source ref and release version
+        id: release
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.event_name }}" == "release" ]]; then
+            REF="${{ github.event.release.tag_name }}"
+            VERSION="${REF#v}"
+          else
+            REF="${{ inputs.source_ref }}"
+            VERSION="${{ inputs.version }}"
+          fi
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid release version: $VERSION" >&2
+            exit 1
+          fi
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Check out publishing source
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.release.tag_name }}
+          ref: ${{ steps.release.outputs.ref }}
           fetch-depth: 0
 
-      - name: Set up Java 21
+      - name: Set up Java 21 and JFrog Maven credentials
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
           cache: maven
+          server-id: tendomart-central-cache
+          server-username: MAVEN_USERNAME
+          server-password: MAVEN_PASSWORD
 
-      - name: Derive release version
-        id: release
-        shell: bash
-        run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
-            echo "Release tag must look like 3.0.7 or v3.0.7; got: $GITHUB_REF_NAME" >&2
-            exit 1
-          fi
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-
-      - name: Set Maven project version to release version
+      - name: Set Maven project version
         run: >
           mvn -B
           org.codehaus.mojo:versions-maven-plugin:2.18.0:set
@@ -49,10 +70,16 @@ jobs:
           -DprocessAllModules=true
           -DgenerateBackupPoms=false
 
-      - name: Build and test module
+      - name: Build and test
         run: mvn -B -U clean verify
 
-      - name: Locate and stage OMOD
+      - name: Deploy parent POM, API and OMOD Maven artifacts to JFrog
+        run: mvn -B -U deploy -DskipTests
+        env:
+          MAVEN_USERNAME: ${{ secrets.BINTRAY_USERNAME }}
+          MAVEN_PASSWORD: ${{ secrets.BINTRAY_PASSWORD }}
+
+      - name: Stage OMOD release asset
         id: omod
         shell: bash
         run: |
@@ -61,15 +88,14 @@ jobs:
           mapfile -t files < <(find omod/target -maxdepth 1 -type f -name '*.omod' -print)
           if [ "${#files[@]}" -ne 1 ]; then
             echo "Expected exactly one OMOD in omod/target; found ${#files[@]}" >&2
-            find omod/target -maxdepth 1 -type f -printf '%f\n' || true
             exit 1
           fi
           output="release-assets/ugandaemrsync-${{ steps.release.outputs.version }}.omod"
           cp "${files[0]}" "$output"
           echo "file=$output" >> "$GITHUB_OUTPUT"
-          ls -lh "$output"
 
-      - name: Upload OMOD to GitHub Release
+      - name: Upload OMOD to GitHub Release when triggered by a release
+        if: github.event_name == 'release'
         uses: softprops/action-gh-release@v2
         with:
           files: ${{ steps.omod.outputs.file }}
