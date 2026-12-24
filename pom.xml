@@ -162,16 +162,7 @@
                 <artifactId>webservices.rest-omod-common</artifactId>
                 <version>${webservices.restModuleVersion}</version>
                 <scope>provided</scope>
-            </dependency>
-
-            <dependency>
-                <groupId>org.openmrs.module</groupId>
-                <artifactId>webservices.rest-omod-1.10</artifactId>
-                <version>${webservices.restModuleVersion}</version>
-                <scope>test</scope>
-            </dependency>
-
-            <dependency>
+            </dependency><dependency>
                 <groupId>org.openmrs.module</groupId>
                 <artifactId>webservices.rest-omod-2.0</artifactId>
                 <version>${webservices.restModuleVersion}</version>
