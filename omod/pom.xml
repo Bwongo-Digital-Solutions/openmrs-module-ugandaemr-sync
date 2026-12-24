@@ -163,7 +163,7 @@
                 <executions>
                     <execution>
                         <id>attach-omod-artifact</id>
-                        <phase>package</phase>
+                        <phase>verify</phase>
                         <goals>
                             <goal>attach-artifact</goal>
                         </goals>
