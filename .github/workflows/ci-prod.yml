@@ -1,0 +1,31 @@
+name: Validate UgandaEMR Sync on prod
+
+on:
+  push:
+    branches: [prod]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ugandaemrsync-prod-ci
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and test OMOD
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Build and test module
+        run: mvn -B -U clean verify
