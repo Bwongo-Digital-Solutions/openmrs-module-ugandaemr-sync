@@ -58,6 +58,9 @@ import org.openmrs.api.context.ServiceContext;
 import org.openmrs.api.impl.BaseOpenmrsService;
 import org.openmrs.module.fhir2.model.FhirConceptSource;
 import org.openmrs.module.stockmanagement.api.StockManagementService;
+import org.openmrs.module.stockmanagement.api.StockSourceService;
+import org.openmrs.module.stockmanagement.api.StockItemService;
+import org.openmrs.module.stockmanagement.api.search.StockItemPackagingUOMSearch;
 import org.openmrs.module.stockmanagement.api.dto.*;
 import org.openmrs.module.stockmanagement.api.model.*;
 import org.openmrs.module.fhir2.api.FhirConceptSourceService;
@@ -1648,19 +1651,15 @@ public class UgandaEMRSyncServiceImpl extends BaseOpenmrsService implements Ugan
                     "ProviderAttributeType is required"
             );
             StockSource stockSource = Objects.requireNonNull(
-                    stockManagementService.getStockSourceByUuid("9babcc02-fc0b-11ef-ab84-28977ca9db4b"),
+                    Context.getService(StockSourceService.class).getStockSourceByUuid("9babcc02-fc0b-11ef-ab84-28977ca9db4b"),
                     "StockSource is required"
             );
-            StockOperationType stockOperationType = Objects.requireNonNull(
-                    stockManagementService.getStockOperationTypeByUuid("7073e8f4-eb6b-11ef-80d7-730ad71afb9c"),
-                    "StockOperationType is required"
-            );
 
-            // Set up search filter
+            // Set up search filter. Stock Management 4.x uses the operation-type enum.
             StockOperationSearchFilter filter = new StockOperationSearchFilter();
             filter.setStatus(Collections.singletonList(StockOperationStatus.SUBMITTED));
             filter.setStockSourceId(stockSource.getId());
-            filter.setOperationTypeId(Collections.singletonList(stockOperationType.getId()));
+            filter.setOperationTypes(Collections.singletonList(StockOperationType.REQUISITION));
 
             // Fetch stock operations
             Result<StockOperationDTO> results = stockManagementService.findStockOperations(filter);
@@ -2171,11 +2170,10 @@ public class UgandaEMRSyncServiceImpl extends BaseOpenmrsService implements Ugan
         StockOperationDTO stockOperationDTO = new StockOperationDTO();
         List items = (List) results.get("data");
         Location recieptLOcation = Context.getLocationService().getLocationByUuid(MAIN_STORE_LOCATION_UUID);
-        StockSource stockSource = stockManagementService.getStockSourceByUuid(EAFYA_STOCK_SOURCE_UUID);
+        StockSource stockSource = Context.getService(StockSourceService.class).getStockSourceByUuid(EAFYA_STOCK_SOURCE_UUID);
         Party partySource = stockManagementService.getPartyByStockSource(stockSource);
         Party partyDestination = stockManagementService.getPartyByLocation(recieptLOcation);
-        stockOperationDTO.setOperationType(StockOperationType.RECEIPT);
-        stockOperationDTO.setOperationTypeUuid(stockManagementService.getStockOperationTypeByType(StockOperationType.RECEIPT).getUuid());
+        stockOperationDTO.setOperationType(StockOperationType.RECEIPT.getOperationType());
         stockOperationDTO.setDateCreated(new Date());
         stockOperationDTO.setAtLocationUuid(recieptLOcation.getUuid());
         stockOperationDTO.setAtLocationName(recieptLOcation.getName());
@@ -2201,19 +2199,33 @@ public class UgandaEMRSyncServiceImpl extends BaseOpenmrsService implements Ugan
     private List<StockOperationItemDTO> processStockOperationItems(List itemReceived, StockSource stockSource) {
         unproccesedItems = new ArrayList<>();
         processedItems = new ArrayList<>();
-        StockManagementService stockManagementService = Context.getService(StockManagementService.class);
+        StockItemService stockItemService = Context.getService(StockItemService.class);
         List<StockOperationItemDTO> stockOperationItemDTOS = new ArrayList<>();
         for (Object itemObject : itemReceived) {
             try {
                 Map item = ((HashMap) itemObject);
                 if (validStockItemFromERP(item)) {
                     try {
-                        StockItem stockItem = stockManagementService.getStockItemByReference(stockSource, item.getOrDefault("product_id", null).toString());
+                        List<StockItemPackagingUomReference> references =
+                                stockItemService.getStockItemPackagingUomReferencesBySourceAndCode(
+                                        stockSource.getUuid(), item.getOrDefault("product_id", null).toString());
+                        StockItemPackagingUOM referencedPackagingUOM = references.isEmpty()
+                                ? null : references.get(0).getStockItemPackagingUOM();
+                        StockItem stockItem = referencedPackagingUOM == null
+                                ? null : referencedPackagingUOM.getStockItem();
                         Concept stockItemUoMConcept = getStockItemUOM(item.get("unit_of_measure").toString());
 
                         StockItemPackagingUOM stockItemPackagingUOM = null;
                         if (stockItem != null && stockItemUoMConcept != null) {
-                            stockItemPackagingUOM = stockManagementService.getStockItemPackagingUOMByConcept(stockItem.getId(), stockItemUoMConcept.getConceptId());
+                            List<StockItemPackagingUOM> packagingUOMs = stockItemService.getStockItemPackagingUOMs(
+                                    StockItemPackagingUOMSearch.builder()
+                                            .stockItemIds(Collections.singleton(stockItem.getId()))
+                                            .build());
+                            stockItemPackagingUOM = packagingUOMs.stream()
+                                    .filter(packagingUOM -> packagingUOM.getPackagingUom() != null
+                                            && stockItemUoMConcept.getConceptId().equals(
+                                                    packagingUOM.getPackagingUom().getConceptId()))
+                                    .findFirst().orElse(null);
                         }
 
                         if (stockItem != null && stockItemPackagingUOM != null) {
