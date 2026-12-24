@@ -64,6 +64,15 @@ public class UgandaEMRSyncServiceTest extends BaseModuleContextSensitiveTest {
                         "WHERE uuid = '00e17510-aa09-11e3-a5e2-0800200c9a66'",
                 false
         );
+
+        // The viral-load fixture references retired order type #3 (Radiology).
+        // The order itself is a test/lab order, so use the active Lab Test type
+        // (org.openmrs.TestOrder) to keep the order type and entity class aligned.
+        Context.getAdministrationService().executeSQL(
+                "UPDATE orders SET order_type_id = 7 " +
+                        "WHERE uuid = 'b3230032-00c4-11ef-bce1-4725e612a60b'",
+                false
+        );
     }
 
     @Before
